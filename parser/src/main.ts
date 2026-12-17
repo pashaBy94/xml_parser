@@ -1,6 +1,7 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
+import { readFile, writeFile } from 'node:fs/promises';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -10,10 +11,13 @@ if (started) {
 const createWindow = () => {
   // Create the browser window.
   const mainWindow = new BrowserWindow({
-    width: 800,
-    height: 600,
+    width: 1100,
+    height: 700,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
     },
   });
 
@@ -25,10 +29,67 @@ const createWindow = () => {
       path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
     );
   }
-
-  // Open the DevTools.
-  mainWindow.webContents.openDevTools();
 };
+
+ipcMain.handle('xml:open', async () => {
+  const result = await dialog.showOpenDialog({
+    title: 'Открыть XML',
+    filters: [{ name: 'XML-файлы', extensions: ['xml'] }],
+    properties: ['openFile'],
+  });
+  console.log('xml:open result', result);
+  if (result.canceled || result.filePaths.length === 0) {
+    return { canceled: true };
+  }
+
+  const filePath = result.filePaths[0];
+  try {
+    const content = await readFile(filePath, 'utf8');
+    return {
+      canceled: false,
+      filePath,
+      fileName: path.basename(filePath),
+      content,
+    };
+  } catch (error) {
+    return {
+      canceled: false,
+      filePath,
+      fileName: path.basename(filePath),
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+});
+
+ipcMain.handle(
+  'xml:save',
+  async (
+    _event: Electron.IpcMainInvokeEvent,
+    content: string,
+    defaultName = 'table.xml',
+  ) => {
+    const result = await dialog.showSaveDialog({
+      title: 'Сохранить XML',
+      defaultPath: defaultName.replace(/\.xml$/i, '') + '-исправленный.xml',
+      filters: [{ name: 'XML-файлы', extensions: ['xml'] }],
+    });
+
+    if (result.canceled || !result.filePath) {
+      return { canceled: true };
+    }
+
+    try {
+      await writeFile(result.filePath, content, 'utf8');
+      return { canceled: false, filePath: result.filePath };
+    } catch (error) {
+      return {
+        canceled: false,
+        filePath: result.filePath,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  },
+);
 
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
